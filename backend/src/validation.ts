@@ -27,6 +27,10 @@ function date(value:unknown): asserts value is string {
 export { check, clock, date, fields, languages, text }
 export type { Session }
 
+export function uuid(value:unknown): asserts value is string {
+  check(typeof value==='string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value))
+}
+
 export function code(value:unknown): asserts value is string {
   text(value,64)
   check(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(value))

@@ -18,6 +18,7 @@ model Temple {
 }
 
 model Booking {
+ payments PaymentEvent[]
  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
  templeId String @map("temple_id") @db.Uuid
  temple Temple @relation(fields:[templeId],references:[id],onDelete:Restrict,onUpdate:NoAction)
@@ -35,6 +36,19 @@ model Booking {
  @@unique([templeId,requestId])
  @@index([templeId,id],map:"bookings_list")
  @@map("bookings")
+}
+
+model PaymentEvent {
+ id String @id @db.Uuid
+ bookingId String @map("booking_id") @db.Uuid
+ booking Booking @relation(fields:[bookingId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+ actor String @db.Uuid
+ revision Int
+ outcome String
+ amountPaise Int @map("amount_paise")
+ recordedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("recorded_at") @db.Timestamptz(6)
+ @@index([bookingId,recordedAt],map:"payment_history")
+ @@map("payment_events")
 }
 
 model Pooja {

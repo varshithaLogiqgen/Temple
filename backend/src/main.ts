@@ -11,6 +11,7 @@ import { Temples } from './temples'
 import { Poojas } from './poojas'
 import { Poojaris } from './poojaris'
 import { Bookings } from './bookings'
+import { Payments } from './payments'
 
 @Controller()
 class Directory {
@@ -41,7 +42,7 @@ class Directory {
   }
 }
 
-@Module({controllers:[Directory,Auth,Temples,Poojas,Poojaris,Bookings],providers:[Database,{provide:APP_GUARD,useClass:Guard}]})
+@Module({controllers:[Directory,Auth,Temples,Poojas,Poojaris,Bookings,Payments],providers:[Database,{provide:APP_GUARD,useClass:Guard}]})
 class App {}
 
 export async function build() {

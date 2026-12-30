@@ -1,11 +1,8 @@
 import { Body, Controller, Get, Header, HttpCode, HttpException, Param, Post, Query, Req } from '@nestjs/common'
 import { Access } from './auth'
 import { Database } from './database'
-import { check, clock, code, date, fields, integer, Session, text } from './validation'
-
-function uuid(value:unknown) {
-  check(typeof value==='string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value))
-}
+import { Prisma } from '@prisma/client'
+import { check, clock, code, date, fields, integer, Session, text, uuid } from './validation'
 
 function slot(day:unknown,start:unknown) {
   date(day)
@@ -42,7 +39,11 @@ export class Bookings {
 
   private async command(session:string,slug:string,action:string,payload:unknown) {
     const [row] = await this.db.$queryRaw<{result:Record<string,unknown>}[]>`
-      SELECT public.booking_command(${session},${slug},${action},${JSON.stringify(payload)}::jsonb) AS result`
+      SELECT public.booking_command(${session},${slug},${action},${JSON.stringify(payload)}::jsonb) AS result`.catch(err=>{
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code==='P2010' &&
+          err.message.includes('Paid booking requires refund')) throw new HttpException('Refund required',409)
+      throw err
+    })
     const status = row.result.error
     if (typeof status==='number') throw new HttpException(status===409 ?
       'Slot unavailable, conflicting request or invalid booking state' : 'Booking request denied',status)

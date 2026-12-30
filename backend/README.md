@@ -33,6 +33,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Poojari migration failed' }
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 006.sql
   if ($LASTEXITCODE -ne 0) { throw 'Booking migration failed' }
+  psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 007.sql
+  if ($LASTEXITCODE -ne 0) { throw 'Payment migration failed' }
 } finally { Remove-Item Env:PGPASSWORD }
 ```
 
@@ -232,9 +234,29 @@ Home visits require 30 minutes between visits, including across midnight.
 
 Offline visits confirm on acceptance. Free services require no payment.
 Nonzero online charges enter payment_pending for 15 minutes, capped at the
-service start. No client can mark a booking paid. Until a verified payment
-integration is added, these holds expire without confirmation. Expiry is
+service start. Only the local simulator can confirm online payments so far. Expiry is
 calculated by PostgreSQL on reads and capacity checks without a background job.
 Use the booking API for effective status. Contact details and addresses are
 stored in PostgreSQL. Use fictitious data until deployment security, retention
 and payment handling are configured.
+
+## Local payment simulator
+
+Use only an isolated test database. The API requires both NODE_ENV=development
+or test and MOCK_PAYMENTS=true. Keep the simulator off on live systems and
+exclude its payment_command function from production database permissions.
+No money moves. Use fictitious records only.
+
+Temple admins, super admins and accountants can POST to
+/v1/temples/:slug/bookings/:id/payments/mock with the current booking revision.
+
+```json
+{"eventId":"3ab55073-7ee0-4b9e-809d-260061712c66","revision":1,"outcome":"mock_paid"}
+```
+
+Use the same event ID and body on retries. Each new event advances the booking
+revision. The server takes the amount from the booking. mock_failed preserves the
+original expiry. offline_paid records a simulated collection after acceptance.
+refunded returns the full amount and cancels a confirmed future booking.
+Paid bookings cannot be directly cancelled or moved. GET the same path without
+/mock for receipt history. The event ID identifies the receipt.
