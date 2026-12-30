@@ -1,0 +1,127 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const {randomUUID,createHmac}=require('node:crypto')
+const http=require('node:http')
+const {once}=require('node:events')
+const {build}=require('./dist/main')
+const {owner,provision}=require('./staff.cjs')
+const {createBridge}=require('./whatsapp/server.cjs')
+
+async function serve(server) {
+  server.listen(0,'127.0.0.1')
+  await once(server,'listening')
+  return 'http://127.0.0.1:'+server.address().port
+}
+test('isolated WAHA gateway and booking API',async t=>{
+  const db=owner()
+  await db.connect()
+  const app=await build()
+  await app.listen(0,'127.0.0.1')
+  const slug=randomUUID(), emails=['bot','priest'].map(prefix=>prefix+slug+'@example.invalid')
+  const sent=[], keys=[], ids=[]
+  const fake=http.createServer(async(req,res)=>{
+    let raw=''
+    for await(const part of req) raw+=part
+    sent.push({url:req.url,key:req.headers['x-api-key'],...JSON.parse(raw)})
+    res.end('{}')
+  })
+  const env={NODE_ENV:'test',MOCK_PAYMENTS:'true',WAHA_ENABLED:'true',WAHA_TEMPLE:slug,WAHA_URL:await serve(fake),
+    WAHA_SECRET:randomUUID(),WAHA_API_KEY:randomUUID(),WAHA_SESSION:'simulation',DATABASE_URL:process.env.DATABASE_URL}
+  const hash=value=>createHmac('sha256',env.WAHA_SECRET).update(value).digest('hex')
+  let bridge
+  t.after(async()=>{
+    bridge?.close()
+    fake.close()
+    await app.close()
+    try {
+      await db.query('DELETE FROM whatsapp_events WHERE event_key=ANY($1)',[ids])
+      await db.query('DELETE FROM whatsapp_chats WHERE chat_key=ANY($1)',[keys])
+      await db.query('DELETE FROM bookings WHERE temple_id=(SELECT id FROM temples WHERE slug=$1)',[slug])
+      await db.query('DELETE FROM accounts WHERE email=ANY($1)',[emails])
+      await db.query('DELETE FROM temples WHERE slug=$1',[slug])
+    } finally {await db.end()}
+  })
+  const monday=new Date(Date.now()+365*86400000)
+  monday.setUTCDate(monday.getUTCDate()+(8-monday.getUTCDay())%7)
+  const date=monday.toISOString().slice(0,10)
+  await db.query("INSERT INTO temples(slug,name,published,profile) VALUES($1,'Example',true,$2)",[slug,
+    {en:{name:'Example',address:'West Street'},hours:[{day:1,open:'06:00',close:'10:00'}],holidays:[]}])
+  env.BOT_EMAIL=emails[0]
+  env.BOT_PASSWORD=await provision(db,emails[0],'STAFF',slug)
+  await provision(db,emails[1],'POOJARI',slug)
+  await db.query(`INSERT INTO poojas(temple_id,code,active,details)
+    SELECT id,'archana',true,$2 FROM temples WHERE slug=$1`,[slug,
+    {en:{name:'Archana'},schedule:[{day:1,start:'07:00'}],durationMinutes:30,dailyLimit:2,pricePaise:5000,festivals:[]}])
+  await db.query(`INSERT INTO poojaris(temple_id,account_id,code,active,profile,calendar)
+    SELECT t.id,a.id,'priest',true,$3,$4 FROM temples t,accounts a WHERE t.slug=$1 AND a.email=$2`,
+    [slug,emails[1],{name:'Priest',areas:['central'],payments:['offline'],services:[
+      {code:'homam',name:'Homam',durationMinutes:60,pricePaise:20000}]},
+      {hours:[{day:1,start:'06:00',end:'12:00'}],leave:[]}])
+  assert.throws(()=>createBridge({...env,WAHA_ENABLED:'false'}))
+  bridge=createBridge(env,await app.getUrl())
+  const hook=await serve(bridge)+'/waha'
+  const from='919999999999@c.us'
+  async function send(body,patch={},event={},bad=false){
+    const payload={from,fromMe:false,id:randomUUID(),timestamp:Math.floor(Date.now()/1000),body,...patch}
+    const key=hash(JSON.stringify([env.WAHA_SESSION,slug,payload.from]))
+    keys.push(key)
+    ids.push(hash(key+payload.id))
+    const raw=JSON.stringify({event:'message',session:env.WAHA_SESSION,payload,...event})
+    const res=await fetch(hook,{method:'POST',body:raw,headers:{
+      'X-Webhook-Hmac-Algorithm':'sha512','X-Webhook-Hmac':createHmac('sha512',env.WAHA_SECRET).update(raw+(bad?'!':'')).digest('hex')}})
+    assert.equal(res.status,bad?401:204,body)
+    return sent.at(-1)?.text
+  }
+  await t.test('signature, isolation, duplicate delivery and languages',async()=>{
+    await send('hai',{},{},true)
+    for(const patch of [{fromMe:true},{from:'123456@g.us'},{from:'status@broadcast'},
+      {timestamp:1},{replyTo:{body:'notification'}},{hasMedia:true}]) await send('hai',patch)
+    await send('hai',{},{session:'other'})
+    await send('hai',{},{event:'message.any'})
+    await send('Thanks')
+    await send('2')
+    assert.equal(sent.length,0)
+    const id=randomUUID()
+    await Promise.all([send('hai',{id}),send('hai',{id})])
+    assert.equal(sent.length,1)
+    assert.match(sent[0].text,/English/)
+    assert.match(await send('1'),/పూజ/)
+    await send('language')
+    assert.match(await send('3'),/पूजा/)
+    await send('0')
+    const count=sent.length
+    await send('1')
+    assert.equal(sent.length,count)
+  })
+  await t.test('pooja hold, repeat confirmation and contact',async()=>{
+    await send('Hi')
+    await send('2')
+    assert.match(await send('4'),/West Street/)
+    assert.match(await send('2'),/Archana/)
+    await send('1')
+    assert.match(await send(date),/07:00/)
+    assert.match(await send('07:00'),/₹50/)
+    assert.match(await send('Example'),/YES/)
+    const id=randomUUID()
+    assert.match(await send('yes',{id}),/Payment pending/)
+    await send('yes',{id})
+    await send('yes')
+    env.MOCK_PAYMENTS='false'
+    await send('2')
+    await send('1')
+    await send(date)
+    assert.match(await send('07:00'),/Booking unavailable/)
+  })
+  await t.test('home visit and linked identity',async()=>{
+    const message=body=>send(body,{from:'123456789@lid'})
+    for(const input of ['Temple','2','3','1','1','1','1',date,'08:00']) await message(input)
+    assert.match(await message('Example'),/contact number/)
+    await message('+919999999999')
+    assert.match(await message('Test Road'),/YES/)
+    assert.match(await message('YES'),/Awaiting poojari/)
+    const {rows}=await db.query('SELECT status FROM bookings WHERE temple_id=(SELECT id FROM temples WHERE slug=$1) ORDER BY status',[slug])
+    assert.deepEqual(rows.map(r=>r.status),['payment_pending','requested'])
+    assert.ok(sent.every(s=>s.url==='/api/sendText'&&s.session===env.WAHA_SESSION&&s.key===env.WAHA_API_KEY&&
+      [from,'123456789@lid'].includes(s.chatId)))
+  })
+})

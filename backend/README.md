@@ -35,10 +35,12 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Booking migration failed' }
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 007.sql
   if ($LASTEXITCODE -ne 0) { throw 'Payment migration failed' }
+  psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 008.sql
+  if ($LASTEXITCODE -ne 0) { throw 'Chat migration failed' }
 } finally { Remove-Item Env:PGPASSWORD }
 ```
 
-WhatsApp and payment verification are pending. Do not point WAHA at this API yet.
+WhatsApp runs as a separate opt-in process. Payment verification remains pending.
 
 ## Staff access
 
@@ -260,3 +262,35 @@ original expiry. offline_paid records a simulated collection after acceptance.
 refunded returns the full amount and cancels a confirmed future booking.
 Paid bookings cannot be directly cancelled or moved. GET the same path without
 /mock for receipt history. The event ID identifies the receipt.
+
+## WhatsApp connector
+
+The main API never starts the connector. Run `npm.cmd test` to exercise signed
+webhooks and reservations using a loopback WAHA simulator. No WAHA credentials
+are needed for tests. The existing Docker session is never managed by this code.
+
+For a future rollout, keep secrets in the ignored backend/.env. Set WAHA_ENABLED
+to true, WAHA_SESSION to the exact existing session name, WAHA_TEMPLE to
+sri-venkateshwara, WAHA_URL to the local WAHA base URL, WAHA_API_KEY to its API key
+and WAHA_SECRET to a separate random webhook HMAC key of at least 32 characters.
+Optional BOT_EMAIL and BOT_PASSWORD must belong to a dedicated STAFF account
+for this temple. Without credentials the connector cannot create bookings.
+Only offline home visit requests are enabled for real sessions. Online holds
+are tested only with the injected test backend. No money is collected.
+
+Run the API and `npm.cmd run whatsapp` separately. The connector listens on
+127.0.0.1:3106/waha. Before connecting Docker, verify reachability from the
+container or use a private reverse proxy restricted to WAHA. Never expose
+the database or WAHA API. Configure only message events with SHA-512 HMAC
+after reviewing the existing session configuration. Do not replace any
+existing webhooks. The connector only calls POST /api/sendText on WAHA.
+
+Hi, Hai, Hello, Namaste, Govinda or Temple starts a chat. On a shared number
+these greetings can come from either application's customers. Quoted replies,
+outgoing messages, groups and unrelated messages outside a chat are ignored.
+Use Menu, Language or 0 to exit the current flow. Exiting does not cancel an
+existing booking. Chat state can include names, phone numbers and addresses.
+It expires after 15 minutes. Hashed event IDs expire after 24 hours. Cleanup
+runs once per minute while the connector is running. Delivery is attempted
+once to avoid duplicate replies on ambiguous timeouts. A failed delivery may
+require staff to check booking history before a devotee tries again.

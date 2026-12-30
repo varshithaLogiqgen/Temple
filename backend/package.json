@@ -7,7 +7,8 @@
   "scripts": {
     "build": "prisma generate && tsc",
     "start": "node --env-file=.env dist/main.js",
-    "test": "node --env-file=.env --test --test-concurrency=2 test.cjs auth.test.cjs temples.test.cjs poojas.test.cjs poojaris.test.cjs bookings.test.cjs"
+    "whatsapp": "node --env-file=.env whatsapp/server.cjs",
+    "test": "node --env-file=.env --test --test-concurrency=2 test.cjs auth.test.cjs temples.test.cjs poojas.test.cjs poojaris.test.cjs bookings.test.cjs whatsapp.test.cjs"
   },
   "keywords": [],
   "author": "",

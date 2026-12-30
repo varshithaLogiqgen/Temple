@@ -1,0 +1,122 @@
+const http = require('node:http')
+const {createHmac,timingSafeEqual} = require('node:crypto')
+const {Pool} = require('pg')
+const {dialog} = require('./dialog.cjs')
+
+function backend(env,base,simulation) {
+  const path='/v1/temples/'+env.WAHA_TEMPLE
+  async function call(url,data,token) {
+    const response=await fetch(base+url,{
+      method:data?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(5000),
+      headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+      body:data?JSON.stringify(data):undefined
+    })
+    if (response.status===409) return null
+    if (!response.ok) throw Error('Temple API '+response.status)
+    return response.json()
+  }
+  let session,login
+  async function authorize() {
+    const auth=await call('/v1/auth/login',{email:env.BOT_EMAIL,password:env.BOT_PASSWORD})
+    const access=await call(path+'/access',null,auth.token)
+    if (access.role!=='STAFF') throw Error('Use a dedicated STAFF account')
+    return auth
+  }
+  return {
+    booking:!!(env.BOT_EMAIL && env.BOT_PASSWORD),
+    get online(){return simulation && env.NODE_ENV==='test' && env.MOCK_PAYMENTS==='true'},
+    get:url=>call(path+url),
+    quote:data=>call(path+'/bookings/availability',data),
+    async book(data) {
+      if (!session || Date.parse(session.expiresAt)<Date.now()+30000) {
+        login??=authorize().finally(()=>{login=null})
+        session=await login
+      }
+      return call(path+'/bookings',data,session.token)
+    }
+  }
+}
+
+function createBridge(env,testBackend) {
+  if(env.WAHA_ENABLED!=='true'||!env.WAHA_SESSION||!env.WAHA_API_KEY||
+     !/^[a-z0-9-]{1,64}$/.test(env.WAHA_TEMPLE||'')||!env.DATABASE_URL||
+     !env.WAHA_SECRET||env.WAHA_SECRET.length<32) throw Error('Missing WAHA configuration')
+  const target=new URL(env.WAHA_URL)
+  if(target.protocol!=='https:' && !(target.protocol==='http:' && ['127.0.0.1','localhost'].includes(target.hostname)))
+    throw Error('Use local WAHA or HTTPS')
+  const db=new Pool({connectionString:env.DATABASE_URL,max:4,connectionTimeoutMillis:3000})
+  const api=backend(env,testBackend || 'http://127.0.0.1:3105',!!testBackend)
+  const hash=value=>createHmac('sha256',env.WAHA_SECRET).update(value).digest('hex')
+  const cleanup=async()=>{
+    await db.query('DELETE FROM whatsapp_chats WHERE expires_at<=now()')
+    await db.query('DELETE FROM whatsapp_events WHERE expires_at<=now()')
+  }
+  const timer=setInterval(()=>cleanup().catch(()=>console.error('Chat cleanup failed')),60000)
+  timer.unref()
+
+  async function processMessage(event) {
+    const p=event?.payload
+    if(event?.event!=='message'||event.session!==env.WAHA_SESSION||p?.fromMe!==false||
+       typeof p.id!=='string'||!p.id||typeof p.body!=='string'||!p.body.trim()||p.body.length>500||
+       typeof p.from!=='string'||!/^\d{5,20}@(c\.us|lid)$/.test(p.from)||p.replyTo||p.hasMedia||
+       !Number.isFinite(p.timestamp)||Math.abs(Date.now()/1000-p.timestamp)>300) return
+    const key=hash(JSON.stringify([event.session,env.WAHA_TEMPLE,p.from]))
+    const id=hash(key+p.id)
+    const client=await db.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,3))',[key])
+      const inserted=await client.query('INSERT INTO whatsapp_events(event_key) VALUES($1) ON CONFLICT DO NOTHING',[id])
+      if (!inserted.rowCount) {await client.query('COMMIT');return}
+      const {rows}=await client.query('SELECT state FROM whatsapp_chats WHERE chat_key=$1 AND expires_at>now()',[key])
+      const input=p.body.trim()
+      const result=await dialog(rows[0]?.state,input,api,p.from.endsWith('@c.us')?'+'+p.from.split('@')[0]:null)
+      if (result.state===null) await client.query('DELETE FROM whatsapp_chats WHERE chat_key=$1',[key])
+      else if(result.state) await client.query(`INSERT INTO whatsapp_chats VALUES($1,$2,now()+interval '15 minutes')
+        ON CONFLICT(chat_key) DO UPDATE SET state=excluded.state,expires_at=excluded.expires_at`,[key,result.state])
+      await client.query('COMMIT')
+      if (!result.reply) return
+      // Claim before sending. Never retry an ambiguous outbound request on this shared number.
+      const sent=await fetch(new URL('/api/sendText',target),{
+        method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+        headers:{'X-Api-Key':env.WAHA_API_KEY,'Content-Type':'application/json'},
+        body:JSON.stringify({session:event.session,chatId:p.from,text:result.reply})
+      })
+      await sent.body?.cancel()
+      if(!sent.ok) console.error('WAHA delivery failed',sent.status)
+    } catch(err) {
+      await client.query('ROLLBACK')
+      throw err
+    } finally {client.release()}
+  }
+
+  const server=http.createServer(async(req,res)=>{
+    const finish=status=>{res.writeHead(status);res.end()}
+    if(req.method!=='POST'||req.url!=='/waha') return finish(404)
+    try {
+      const chunks=[]
+      let size=0
+      for await(const chunk of req) {
+        size+=chunk.length
+        if(size>262144) return finish(413)
+        chunks.push(chunk)
+      }
+      const raw=Buffer.concat(chunks)
+      const signature=req.headers['x-webhook-hmac']
+      if(req.headers['x-webhook-hmac-algorithm']!=='sha512'||!/^([a-f0-9]{128})$/i.test(signature||'')||
+        !timingSafeEqual(Buffer.from(signature,'hex'),createHmac('sha512',env.WAHA_SECRET).update(raw).digest()))
+        return finish(401)
+      await processMessage(JSON.parse(raw.toString()))
+      finish(204)
+    } catch(err) {
+      console.error('Webhook failed',err.name)
+      finish(err instanceof SyntaxError?400:503)
+    }
+  })
+  server.requestTimeout=10000
+  server.on('close',()=>{clearInterval(timer);db.end()})
+  return server
+}
+
+if(require.main===module) createBridge(process.env).listen(3106,'127.0.0.1')
+module.exports={createBridge}
