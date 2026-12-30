@@ -298,7 +298,11 @@ existing webhooks. The connector only calls POST /api/sendText on WAHA.
 Hi, Hai, Hello, Namaste, Govinda or Temple starts a chat. On a shared number
 these greetings can come from either application's customers. Quoted replies,
 outgoing messages, groups and unrelated messages outside a chat are ignored.
-Use Menu, Language or 0 to exit the current flow. Exiting does not cancel an
+Use M for the main menu, B for the previous step, L to change language or 0
+to exit. Choose a listing by name or number. Type HELP for the office details
+or STAFF to pause automatic replies and leave a message in WhatsApp. The pause
+ends with Hi, Menu or session expiry. Staff must monitor the chat themselves.
+Exiting does not cancel an
 existing booking. Chat state can include names, phone numbers and addresses.
 It expires after 15 minutes. Hashed event IDs expire after 24 hours. Cleanup
 runs once per minute while the connector is running. Delivery is attempted
