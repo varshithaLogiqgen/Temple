@@ -26,6 +26,9 @@ try {
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 002.sql
   if ($LASTEXITCODE -ne 0) { throw 'Staff migration failed' }
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 003.sql
+  if ($LASTEXITCODE -ne 0) { throw 'Temple migration failed' }
+  psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 004.sql
+  if ($LASTEXITCODE -ne 0) { throw 'Pooja migration failed' }
 } finally { Remove-Item Env:PGPASSWORD }
 ```
 
@@ -88,3 +91,45 @@ days are closed once hours are set. Holidays override all hours on that date.
   }
 }
 ```
+
+## Pooja catalogue
+
+Use the prefix `/v1/temples/:slug`. Only the temple's administrators and super
+admins can create, edit or view inactive entries through the API.
+
+- POST /poojas creates a code unique to this temple. Example data below is fictional.
+- GET /admin/poojas returns editable entries including inactive ones.
+- PUT /poojas/:code replaces an entry. Send revision, active and details from
+  the admin list, leaving code in the path. A 409 means reload before retrying.
+  Set active to false to retire an entry without deleting its record.
+- GET /poojas and GET /poojas/:code return active entries. Both support
+  ?lang=te, hi or en and optional date in YYYY-MM-DD. Missing fields fall
+  back to English. Both admin and public lists use pages of 25. If next
+  is non-null, pass its value as the after query parameter.
+
+```json
+{
+  "code": "archana",
+  "active": false,
+  "details": {
+    "en": {"name":"Archana","description":"Example service","materials":["Flowers"]},
+    "te": {"name":"అర్చన","materials":["పూలు"]},
+    "hi": {"name":"अर्चना","materials":["फूल"]},
+    "pricePaise": 5000,
+    "dailyLimit": 20,
+    "durationMinutes": 30,
+    "schedule": [{"day":1,"start":"06:00"},{"day":1,"start":"17:00"}],
+    "festivals": [{"date":"2030-01-07","pricePaise":7500}]
+  }
+}
+```
+
+Use integer INR paise (5000 means ₹50). Enter non-overlapping starts in
+ascending order per weekday, Monday 1 to Sunday 7. Use empty arrays for no
+materials or no festival overrides. A festival price applies only to the exact
+local date and never opens a closed temple. Without a date, the public API
+returns the recurring schedule. With a date, it returns the effective price
+and starts fitting fully inside temple hours in Asia/Kolkata. Missing hours
+return unknown. These are schedule queries, including historical dates.
+The daily limit is configuration for the future booking engine. No reservations
+are taken and the response does not claim remaining capacity.

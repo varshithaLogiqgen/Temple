@@ -12,7 +12,20 @@ model Temple {
  profile Json @default("{}")
  revision Int @default(1)
  memberships Membership[]
+ poojas Pooja[]
  @@map("temples")
+}
+
+model Pooja {
+ templeId String @map("temple_id") @db.Uuid
+ temple Temple @relation(fields:[templeId], references:[id], onDelete:Cascade)
+ code String @db.VarChar(64)
+ revision Int @default(1)
+ active Boolean @default(false)
+ details Json
+ @@id([templeId,code])
+ @@index([templeId,active,code],map:"active_poojas")
+ @@map("poojas")
 }
 
 enum StaffRole {

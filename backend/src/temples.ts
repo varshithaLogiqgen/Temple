@@ -1,32 +1,10 @@
-import { BadRequestException, Body, Controller, Get, HttpException, NotFoundException,
+import { Body, Controller, Get, HttpException, NotFoundException,
   Param, Post, Put, Query, Req } from '@nestjs/common'
 import { Access } from './auth'
 import { Database } from './database'
 import { normalizeEmail } from './security'
 
-type Fields = Record<string,unknown>
-type Session = {digest:string}
-const languages = ['en','te','hi']
-const clock = /^([01]\d|2[0-3]):[0-5]\d$/
-
-function check(ok:unknown): asserts ok {
-  if (!ok) throw new BadRequestException('Invalid temple data')
-}
-
-function fields(value:unknown, allowed:string[]): asserts value is Fields {
-  check(value && typeof value === 'object' && !Array.isArray(value))
-  check(Object.keys(value).every(key=>allowed.includes(key)))
-}
-
-function text(value:unknown, limit:number): asserts value is string {
-  check(typeof value === 'string' && value.trim() && value.length <= limit &&
-    !/[<>\x00-\x08\x0b-\x1f]/.test(value))
-}
-
-function date(value:unknown): asserts value is string {
-  check(typeof value === 'string' && /^[1-9]\d{3}-\d\d-\d\d$/.test(value) &&
-    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().startsWith(value))
-}
+import { check, clock, date, fields, languages, text, Session } from './validation'
 
 function validateProfile(value:unknown) {
   fields(value,['revision','profile'])

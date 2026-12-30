@@ -8,7 +8,7 @@ import { Database } from './database'
 import { matches, normalizeEmail } from './security'
 
 const permissions = {
-  TEMPLE_ADMIN:['temple:manage','team:read','bookings:manage','payments:read'],
+  TEMPLE_ADMIN:['temple:manage','poojas:manage','team:read','bookings:manage','payments:read'],
   STAFF:['bookings:manage'],
   POOJARI:['assignments:own'],
   ACCOUNTANT:['payments:read']
