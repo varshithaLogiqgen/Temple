@@ -8,13 +8,13 @@ import { Database } from './database'
 import { matches, normalizeEmail } from './security'
 
 const permissions = {
-  TEMPLE_ADMIN:['team:read','bookings:manage','payments:read'],
+  TEMPLE_ADMIN:['temple:manage','team:read','bookings:manage','payments:read'],
   STAFF:['bookings:manage'],
   POOJARI:['assignments:own'],
   ACCOUNTANT:['payments:read']
 } as const satisfies Record<StaffRole, readonly string[]>
 type Permission = typeof permissions[StaffRole][number]
-type Access = 'public' | 'authenticated' | 'member' | Permission
+type Access = 'public' | 'authenticated' | 'member' | 'super' | Permission
 export const Access = (value:Access) => SetMetadata('access',value)
 const digest = (value:string) => createHash('sha256').update(value).digest('hex')
 type RequestContext = {
@@ -42,6 +42,7 @@ export class Guard implements CanActivate {
     if (!account) throw new UnauthorizedException()
     const {id,email,superAdmin} = account
     req.user = {id,email,superAdmin}
+    if (access === 'super') return superAdmin
     if (access === 'authenticated') return true
     const slug = req.params.slug
     if (!slug) throw new ForbiddenException()

@@ -24,6 +24,8 @@ try {
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 001.sql
   if ($LASTEXITCODE -ne 0) { throw 'Directory migration failed' }
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 002.sql
+  if ($LASTEXITCODE -ne 0) { throw 'Staff migration failed' }
+  psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 003.sql
 } finally { Remove-Item Env:PGPASSWORD }
 ```
 
@@ -31,7 +33,7 @@ This initial API has no WhatsApp, booking or payment handlers. Do not point WAHA
 
 ## Staff access
 
-For an existing 001 installation apply only 002.sql once as the local owner.
+Apply only missing SQL files once in numeric order as the local owner.
 Run tests only on this development instance. They create temporary published temples
 and staff, then remove them. Keep owner credentials separate from a deployed API.
 
@@ -44,7 +46,7 @@ node staff.cjs admin@example.org TEMPLE_ADMIN sri-venkateshwara
 
 Other temple roles are STAFF, ACCOUNTANT and POOJARI. SUPER_ADMIN omits the slug
 and grants access across published temples. Existing accounts cannot be overwritten.
-Memberships and account disabling are maintained by the database owner.
+Super admins can assign temple administrators. Other roles and account disabling are maintained by the database owner.
 To revoke access permanently disable the account and delete its sessions together.
 
 POST /v1/auth/login accepts JSON with email and password. Send the returned token
@@ -57,5 +59,32 @@ remote use. Login limits are per process (five attempts per email per minute).
 - GET /v1/temples/:slug/team lists the first 100 members for temple or global admins.
 
 The API enforces staff scoping in the application. The database API role can read
-staff tables but cannot change roles. Booking and payment permissions are reserved
+staff tables but cannot directly update roles. The manage_temple function checks
+session permissions for writes. Booking and payment permissions are reserved
 for future endpoints.
+
+## Temple management
+
+All routes below use /v1/temples as the prefix. Writes require bearer authentication.
+
+- POST the collection with `{"slug":"example","name":"Example Temple"}` as a super admin. This immediately publishes the name and slug. Duplicate slugs return 409.
+- GET /:slug/profile returns public information and its revision. Add ?lang=te, hi or en for localized text with English fallback. Add &date=2030-01-07 for that local day's schedule in Asia/Kolkata. An unconfigured schedule reports unknown.
+- PUT /:slug/profile replaces the complete public profile as a temple admin or super admin. Send only revision and profile from the full GET. On 409 reload and reconcile changes. Never include private contact details.
+- PUT /:slug/admin with `{"email":"staff@example.org","assigned":true}` grants a registered account temple admin access. Only super admins can do this. Set assigned to false to restore the prior role or remove the membership.
+
+Example profile update with fictional hours. Monday is 1 and Sunday is 7.
+Use ascending, non-overlapping same-day intervals for each weekday. Omitted
+days are closed once hours are set. Holidays override all hours on that date.
+
+```json
+{
+  "revision": 1,
+  "profile": {
+    "en": {"name":"Example Temple","address":"Example Street"},
+    "te": {"name":"ఆలయం"},
+    "hi": {"name":"मंदिर"},
+    "hours": [{"day":1,"open":"06:00","close":"11:00"}],
+    "holidays": [{"date":"2030-01-14","en":"Maintenance"}]
+  }
+}
+```

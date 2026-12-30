@@ -9,6 +9,8 @@ model Temple {
  slug String @unique @db.VarChar(64)
  name String @db.VarChar(150)
  published Boolean @default(false)
+ profile Json @default("{}")
+ revision Int @default(1)
  memberships Membership[]
  @@map("temples")
 }
@@ -33,6 +35,7 @@ model Membership {
  templeId String @map("temple_id") @db.Uuid
  accountId String @map("account_id") @db.Uuid
  role StaffRole
+ previousRole StaffRole? @map("previous_role")
  temple Temple @relation(fields:[templeId], references:[id], onDelete:Cascade)
  account Account @relation(fields:[accountId], references:[id], onDelete:Cascade)
  @@id([templeId, accountId])

@@ -7,6 +7,7 @@ import rateLimit from '@fastify/rate-limit'
 import { Database } from './database'
 import { APP_GUARD } from '@nestjs/core'
 import { Access, Auth, Guard } from './auth'
+import { Temples } from './temples'
 
 @Controller()
 class Directory {
@@ -37,7 +38,7 @@ class Directory {
   }
 }
 
-@Module({controllers:[Directory,Auth],providers:[Database,{provide:APP_GUARD,useClass:Guard}]})
+@Module({controllers:[Directory,Auth,Temples],providers:[Database,{provide:APP_GUARD,useClass:Guard}]})
 class App {}
 
 export async function build() {
