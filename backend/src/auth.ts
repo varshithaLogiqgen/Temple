@@ -8,9 +8,9 @@ import { Database } from './database'
 import { matches, normalizeEmail } from './security'
 
 const permissions = {
-  TEMPLE_ADMIN:['temple:manage','poojas:manage','team:read','bookings:manage','payments:read'],
+  TEMPLE_ADMIN:['temple:manage','poojas:manage','poojaris:manage','calendar:write','team:read','bookings:manage','payments:read'],
   STAFF:['bookings:manage'],
-  POOJARI:['assignments:own'],
+  POOJARI:['assignments:own','calendar:write'],
   ACCOUNTANT:['payments:read']
 } as const satisfies Record<StaffRole, readonly string[]>
 type Permission = typeof permissions[StaffRole][number]

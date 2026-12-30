@@ -2,7 +2,7 @@ import { Body, Controller, Get, Header, HttpException, NotFoundException,
   Param, Post, Put, Query, Req } from '@nestjs/common'
 import { Access } from './auth'
 import { Database } from './database'
-import { check, clock, date, fields, languages, text, Session } from './validation'
+import { check, clock, code, date, fields, integer, languages, minutes, text, Session } from './validation'
 
 type Translation = {name:string, description?:string, materials?:string[]}
 type Details = {
@@ -14,19 +14,6 @@ type Details = {
 type Calendar = {
   hours?:{day:number,open:string,close:string}[],
   holidays?:{date:string}[]
-}
-
-function code(value:unknown): asserts value is string {
-  text(value,64)
-  check(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(value))
-}
-
-function integer(value:unknown,min:number,max:number): asserts value is number {
-  check(typeof value==='number' && Number.isInteger(value) && value>=min && value<=max)
-}
-
-function minutes(time:string) {
-  return Number(time.slice(0,2))*60+Number(time.slice(3))
 }
 
 function validate(value:unknown): asserts value is Details {

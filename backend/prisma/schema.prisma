@@ -45,6 +45,7 @@ model Account {
  @@map("accounts")
 }
 model Membership {
+ poojari Poojari?
  templeId String @map("temple_id") @db.Uuid
  accountId String @map("account_id") @db.Uuid
  role StaffRole
@@ -54,6 +55,20 @@ model Membership {
  @@id([templeId, accountId])
  @@index([accountId],map:"account_memberships")
  @@map("memberships")
+}
+model Poojari {
+ templeId String @map("temple_id") @db.Uuid
+ accountId String @map("account_id") @db.Uuid
+ membership Membership @relation(fields:[templeId,accountId], references:[templeId,accountId], onDelete:Cascade, onUpdate:NoAction)
+ code String @db.VarChar(64)
+ revision Int @default(1)
+ active Boolean @default(false)
+ profile Json
+ calendar Json
+ @@id([templeId,code])
+ @@unique([templeId,accountId])
+ @@index([templeId,active,code],map:"active_poojaris")
+ @@map("poojaris")
 }
 model Session {
  digest String @id @db.VarChar(64)

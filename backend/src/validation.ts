@@ -26,3 +26,16 @@ function date(value:unknown): asserts value is string {
 
 export { check, clock, date, fields, languages, text }
 export type { Session }
+
+export function code(value:unknown): asserts value is string {
+  text(value,64)
+  check(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(value))
+}
+
+export function integer(value:unknown,min:number,max:number): asserts value is number {
+  check(typeof value==='number' && Number.isInteger(value) && value>=min && value<=max)
+}
+
+export function minutes(time:string) {
+  return Number(time.slice(0,2))*60+Number(time.slice(3))
+}

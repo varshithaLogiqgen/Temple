@@ -9,6 +9,7 @@ import { APP_GUARD } from '@nestjs/core'
 import { Access, Auth, Guard } from './auth'
 import { Temples } from './temples'
 import { Poojas } from './poojas'
+import { Poojaris } from './poojaris'
 
 @Controller()
 class Directory {
@@ -39,7 +40,7 @@ class Directory {
   }
 }
 
-@Module({controllers:[Directory,Auth,Temples,Poojas],providers:[Database,{provide:APP_GUARD,useClass:Guard}]})
+@Module({controllers:[Directory,Auth,Temples,Poojas,Poojaris],providers:[Database,{provide:APP_GUARD,useClass:Guard}]})
 class App {}
 
 export async function build() {

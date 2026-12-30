@@ -29,6 +29,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Temple migration failed' }
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 004.sql
   if ($LASTEXITCODE -ne 0) { throw 'Pooja migration failed' }
+  psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 005.sql
+  if ($LASTEXITCODE -ne 0) { throw 'Poojari migration failed' }
 } finally { Remove-Item Env:PGPASSWORD }
 ```
 
@@ -133,3 +135,52 @@ and starts fitting fully inside temple hours in Asia/Kolkata. Missing hours
 return unknown. These are schedule queries, including historical dates.
 The daily limit is configuration for the future booking engine. No reservations
 are taken and the response does not claim remaining capacity.
+
+## Poojari profiles and home visits
+
+Use the prefix `/v1/temples/:slug`. First provision a POOJARI staff account
+for that temple with staff.cjs. A temple admin or super admin can then POST
+to /poojaris. Each account has one profile per temple. Use a public code
+and publish only details approved for public display. Example with fictional data:
+
+```json
+{
+  "code": "example-priest",
+  "email": "priest@example.org",
+  "active": false,
+  "profile": {
+    "name": "Example Priest",
+    "qualifications": ["Vedic studies"],
+    "languages": ["te", "hi", "en"],
+    "areas": ["hyderabad-central"],
+    "payments": ["online", "offline"],
+    "services": [
+      {"code":"homam","name":"Homam","pricePaise":150000,"durationMinutes":90}
+    ]
+  },
+  "calendar": {
+    "hours": [{"day":1,"start":"07:00","end":"12:00"}],
+    "leave": [{"from":"2030-01-14","to":"2030-01-16"}]
+  }
+}
+```
+
+- GET /admin/poojaris returns editable profiles and private calendars to
+  administrators. Poojaris can see only their own record.
+- PUT /poojaris/:code accepts revision, active and the full profile from
+  an administrator. Set active to false to hide a profile.
+- PUT /poojaris/:code/calendar accepts revision and the complete calendar
+  from the profile owner or an administrator. Both writes use the same
+  revision counter. On 409 reload before retrying.
+- GET /poojaris and GET /poojaris/:code show active profiles of enabled
+  poojari accounts. Filters include language, payment, area and service.
+  Example query: `?language=te&area=hyderabad-central&service=homam&payment=offline&date=2030-01-07`.
+  Both directory and admin lists use 25 rows per page. Pass next as after.
+
+Home visits use an independent weekly calendar in Asia/Kolkata, Monday 1
+through Sunday 7. Use sorted non-overlapping hours and inclusive leave ranges.
+A date query includes working windows long enough for each service. Empty
+windows indicate no scheduled availability. These windows exclude leave,
+but do not yet account for bookings or travel. Prices are integer INR paise.
+Payment methods describe preferences only. The directory does not verify
+qualifications, reserve time or collect payment.
