@@ -13,7 +13,28 @@ model Temple {
  revision Int @default(1)
  memberships Membership[]
  poojas Pooja[]
+ bookings Booking[]
  @@map("temples")
+}
+
+model Booking {
+ id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+ templeId String @map("temple_id") @db.Uuid
+ temple Temple @relation(fields:[templeId],references:[id],onDelete:Restrict,onUpdate:NoAction)
+ requestId String @map("request_id") @db.Uuid
+ original Json
+ details Json
+ priest String? @db.Uuid
+ startsAt DateTime @map("starts_at") @db.Timestamptz(6)
+ endsAt DateTime @map("ends_at") @db.Timestamptz(6)
+ pricePaise Int @map("price_paise")
+ status String
+ expiresAt DateTime? @map("expires_at") @db.Timestamptz(6)
+ revision Int @default(1)
+ history Json @default("[]")
+ @@unique([templeId,requestId])
+ @@index([templeId,id],map:"bookings_list")
+ @@map("bookings")
 }
 
 model Pooja {

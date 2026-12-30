@@ -31,10 +31,12 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Pooja migration failed' }
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 005.sql
   if ($LASTEXITCODE -ne 0) { throw 'Poojari migration failed' }
+  psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 006.sql
+  if ($LASTEXITCODE -ne 0) { throw 'Booking migration failed' }
 } finally { Remove-Item Env:PGPASSWORD }
 ```
 
-This initial API has no WhatsApp, booking or payment handlers. Do not point WAHA at it.
+WhatsApp and payment verification are pending. Do not point WAHA at this API yet.
 
 ## Staff access
 
@@ -65,8 +67,7 @@ remote use. Login limits are per process (five attempts per email per minute).
 
 The API enforces staff scoping in the application. The database API role can read
 staff tables but cannot directly update roles. The manage_temple function checks
-session permissions for writes. Booking and payment permissions are reserved
-for future endpoints.
+session permissions for writes. Direct access to the bookings table is denied to temple_api.
 
 ## Temple management
 
@@ -133,8 +134,7 @@ local date and never opens a closed temple. Without a date, the public API
 returns the recurring schedule. With a date, it returns the effective price
 and starts fitting fully inside temple hours in Asia/Kolkata. Missing hours
 return unknown. These are schedule queries, including historical dates.
-The daily limit is configuration for the future booking engine. No reservations
-are taken and the response does not claim remaining capacity.
+Use bookings/availability to check remaining capacity before reserving a place.
 
 ## Poojari profiles and home visits
 
@@ -181,6 +181,60 @@ Home visits use an independent weekly calendar in Asia/Kolkata, Monday 1
 through Sunday 7. Use sorted non-overlapping hours and inclusive leave ranges.
 A date query includes working windows long enough for each service. Empty
 windows indicate no scheduled availability. These windows exclude leave,
-but do not yet account for bookings or travel. Prices are integer INR paise.
+but only bookings/availability accounts for existing bookings and travel. Prices are integer INR paise.
 Payment methods describe preferences only. The directory does not verify
 qualifications, reserve time or collect payment.
+
+## Booking engine
+
+Use the prefix `/v1/temples/:slug/bookings`. Dates and starts are local to
+Asia/Kolkata. Amounts are integer INR paise from the server catalogue.
+
+POST /availability is public. For a pooja, submit an object like
+`{"kind":"pooja","code":"archana","date":"2030-01-07","start":"06:00","payment":"online"}`.
+For a home visit use the example details below without name, phone or address.
+The response includes the quoted price, start and end instants and remaining
+capacity. A 409 means unavailable. The quote takes no reservation.
+
+Staff and admins POST to the collection with a new UUID per booking attempt.
+Reuse that requestId and exactly the same details on retries. Example:
+
+```json
+{
+  "requestId": "cc079827-f0bb-4ef4-87e1-32c02c6b94d0",
+  "details": {
+    "kind": "poojari", "code": "example-priest", "service": "homam",
+    "date": "2030-01-07", "start": "07:00", "payment": "offline",
+    "name": "Example devotee", "phone": "+919876543210",
+    "area": "hyderabad-central", "address": "Example Street"
+  }
+}
+```
+
+For a temple pooja add name and phone to the pooja quote fields inside details.
+Each reservation counts as one place against that pooja's daily limit across
+all starts. Multiple places at a start are allowed until the daily limit is reached.
+The reservation command serializes competing writes by pooja and date or
+poojari account and checks prices and availability again inside the transaction.
+Home visits require 30 minutes between visits, including across midnight.
+
+- GET the collection with optional date and after (use next from the previous
+  page). GET /:id includes history. Staff and admins see their temple's
+  reservations. A poojari sees only visits assigned to their account.
+- POST /:id/accept or /:id/reject as the assigned poojari. Requests hold the
+  slot for up to 24 hours. Acceptance checks availability and terms again.
+- Staff can POST /:id/cancel before the start or /:id/complete after a
+  confirmed service ends. Send `{"revision":1}` with the current revision
+  for each action. Conflicting updates return 409.
+- POST /:id/reschedule as staff with revision, date and start. The new time
+  uses current pricing. Home visits require acceptance again. Failure leaves
+  the original reservation intact.
+
+Offline visits confirm on acceptance. Free services require no payment.
+Nonzero online charges enter payment_pending for 15 minutes, capped at the
+service start. No client can mark a booking paid. Until a verified payment
+integration is added, these holds expire without confirmation. Expiry is
+calculated by PostgreSQL on reads and capacity checks without a background job.
+Use the booking API for effective status. Contact details and addresses are
+stored in PostgreSQL. Use fictitious data until deployment security, retention
+and payment handling are configured.
