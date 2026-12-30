@@ -6,6 +6,24 @@ const {once}=require('node:events')
 const {build}=require('./dist/main')
 const {owner,provision}=require('./staff.cjs')
 const {createBridge}=require('./whatsapp/server.cjs')
+test('socket subscription only forwards incoming events for the selected session',async()=>{
+  let socket
+  class FakeSocket {
+    constructor(url){socket=this;assert.equal(url.pathname,'/ws');assert.equal(url.searchParams.get('events'),'message')}
+    close(){this.onclose()}
+  }
+  const received=[]
+  const stop=require('./whatsapp/subscribe.cjs').subscribe({
+    WAHA_URL:'http://localhost:3001',WAHA_SESSION:'selected',WAHA_API_KEY:'example'
+  },event=>received.push(event),FakeSocket)
+  const emit=(session,event)=>socket.onmessage({data:JSON.stringify({session,event})})
+  await emit('other','message')
+  await emit('selected','message.any')
+  await emit('selected','message')
+  stop()
+  await emit('selected','message')
+  assert.equal(received.length,1)
+})
 
 async function serve(server) {
   server.listen(0,'127.0.0.1')

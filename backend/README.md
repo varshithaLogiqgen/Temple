@@ -269,7 +269,17 @@ The main API never starts the connector. Run `npm.cmd test` to exercise signed
 webhooks and reservations using a loopback WAHA simulator. No WAHA credentials
 are needed for tests. The existing Docker session is never managed by this code.
 
-For a future rollout, keep secrets in the ignored backend/.env. Set WAHA_ENABLED
+For a dedicated local WAHA session set WAHA_TRANSPORT=websocket. The connector
+subscribes to message events on /ws and reconnects after disconnections.
+This mode needs no webhook changes or inbound port forwarding. Keep WAHA on
+loopback and avoid logging socket URLs because they contain the API key.
+The separate local instance uses port 3002, session default and its own
+Docker volume. Keep the original notification instance separate.
+
+Start the API first. With connector settings in the ignored .local/bridge.env,
+run `node --env-file=.env --env-file=.local/bridge.env whatsapp/server.cjs`
+from backend. Keep the connector and database credentials out of Git.
+Set WAHA_ENABLED
 to true, WAHA_SESSION to the exact existing session name, WAHA_TEMPLE to
 sri-venkateshwara, WAHA_URL to the local WAHA base URL, WAHA_API_KEY to its API key
 and WAHA_SECRET to a separate random webhook HMAC key of at least 32 characters.
@@ -278,7 +288,7 @@ for this temple. Without credentials the connector cannot create bookings.
 Only offline home visit requests are enabled for real sessions. Online holds
 are tested only with the injected test backend. No money is collected.
 
-Run the API and `npm.cmd run whatsapp` separately. The connector listens on
+For webhook mode only, omit WAHA_TRANSPORT. The connector listens on
 127.0.0.1:3106/waha. Before connecting Docker, verify reachability from the
 container or use a private reverse proxy restricted to WAHA. Never expose
 the database or WAHA API. Configure only message events with SHA-512 HMAC

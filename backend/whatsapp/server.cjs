@@ -84,6 +84,7 @@ function createBridge(env,testBackend) {
       })
       await sent.body?.cancel()
       if(!sent.ok) console.error('WAHA delivery failed',sent.status)
+      else console.log(new Date().toISOString(),'WAHA accepted reply',sent.status)
     } catch(err) {
       await client.query('ROLLBACK')
       throw err
@@ -114,6 +115,13 @@ function createBridge(env,testBackend) {
     }
   })
   server.requestTimeout=10000
+  if(env.WAHA_TRANSPORT==='websocket') {
+    const {subscribe}=require('./subscribe.cjs')
+    server.once('listening',()=>{
+      const stop=subscribe(env,processMessage)
+      server.once('close',stop)
+    })
+  }
   server.on('close',()=>{clearInterval(timer);db.end()})
   return server
 }
