@@ -9,5 +9,42 @@ model Temple {
  slug String @unique @db.VarChar(64)
  name String @db.VarChar(150)
  published Boolean @default(false)
+ memberships Membership[]
  @@map("temples")
+}
+
+enum StaffRole {
+ TEMPLE_ADMIN
+ STAFF
+ POOJARI
+ ACCOUNTANT
+}
+model Account {
+ id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+ email String @unique @db.VarChar(254)
+ passwordHash String @map("password_hash")
+ superAdmin Boolean @default(false) @map("super_admin")
+ enabled Boolean @default(true)
+ memberships Membership[]
+ sessions Session[]
+ @@map("accounts")
+}
+model Membership {
+ templeId String @map("temple_id") @db.Uuid
+ accountId String @map("account_id") @db.Uuid
+ role StaffRole
+ temple Temple @relation(fields:[templeId], references:[id], onDelete:Cascade)
+ account Account @relation(fields:[accountId], references:[id], onDelete:Cascade)
+ @@id([templeId, accountId])
+ @@index([accountId],map:"account_memberships")
+ @@map("memberships")
+}
+model Session {
+ digest String @id @db.VarChar(64)
+ accountId String @map("account_id") @db.Uuid
+ expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+ account Account @relation(fields:[accountId],references:[id],onDelete:Cascade)
+ @@index([accountId],map:"account_sessions")
+ @@index([expiresAt],map:"expired_sessions")
+ @@map("sessions")
 }

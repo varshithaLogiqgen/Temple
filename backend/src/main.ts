@@ -1,29 +1,22 @@
 import 'reflect-metadata'
-import { Controller, Get, Injectable, Module, NotFoundException, Param, ServiceUnavailableException } from '@nestjs/common'
+import { Controller, Get, Module, NotFoundException, Param, ServiceUnavailableException } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify'
 import helmet from '@fastify/helmet'
 import rateLimit from '@fastify/rate-limit'
-import { PrismaClient } from '@prisma/client'
-import { PrismaPg } from '@prisma/adapter-pg'
-
-@Injectable()
-class Database extends PrismaClient {
-  constructor() {
-    const connectionString = process.env.DATABASE_URL
-    if (!connectionString) throw Error('Missing DATABASE_URL')
-    super({ adapter: new PrismaPg({connectionString, max: 5, connectionTimeoutMillis: 2000}) })
-  }
-  async onModuleDestroy() { await this.$disconnect() }
-}
+import { Database } from './database'
+import { APP_GUARD } from '@nestjs/core'
+import { Access, Auth, Guard } from './auth'
 
 @Controller()
 class Directory {
   constructor(private readonly db: Database) {}
 
+  @Access('public')
   @Get('health/live')
   live() { return {status:'ok'} }
 
+  @Access('public')
   @Get('health/ready')
   async ready() {
     try {
@@ -32,6 +25,7 @@ class Directory {
     } catch { throw new ServiceUnavailableException() }
   }
 
+  @Access('public')
   @Get('v1/temples/:slug')
   async temple(@Param('slug') slug:string) {
     if (slug.length > 64 || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) throw new NotFoundException()
@@ -43,7 +37,7 @@ class Directory {
   }
 }
 
-@Module({controllers:[Directory],providers:[Database]})
+@Module({controllers:[Directory,Auth],providers:[Database,{provide:APP_GUARD,useClass:Guard}]})
 class App {}
 
 export async function build() {
