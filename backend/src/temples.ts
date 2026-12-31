@@ -10,8 +10,14 @@ function validateProfile(value:unknown) {
   fields(value,['revision','profile'])
   const {revision,profile} = value
   check(typeof revision === 'number' && Number.isInteger(revision) && revision>0 && revision<2147483647)
-  fields(profile,[...languages,'phone','hours','holidays'])
+  fields(profile,[...languages,'languages','phone','hours','holidays'])
   check(profile.en)
+  if (profile.languages !== undefined) {
+    check(Array.isArray(profile.languages) && profile.languages.length > 0 &&
+      profile.languages.length <= languages.length &&
+      profile.languages.every((lang:unknown)=>typeof lang==='string' && languages.includes(lang)) &&
+      new Set(profile.languages).size===profile.languages.length)
+  }
   for (const lang of languages) {
     const info = profile[lang]
     if (info === undefined) continue
@@ -48,6 +54,7 @@ function validateProfile(value:unknown) {
 
 type Info = {name:string,address?:string,description?:string}
 type Profile = Record<string,Info> & {
+  languages?:string[],
   phone?:string, hours?:{day:number,open:string,close:string}[],
   holidays?:({date:string}&Record<string,string>)[]
 }

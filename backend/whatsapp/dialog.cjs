@@ -1,5 +1,5 @@
 const {randomUUID}=require('node:crypto')
-const {welcome,labels}=require('./copy.cjs')
+const {labels}=require('./copy.cjs')
 const {answer,words,visit}=require('./answers.cjs')
 const langs=['te','en','hi']
 const money=paise=>'₹'+(paise/100).toLocaleString('en-IN',{maximumFractionDigits:2})
@@ -30,7 +30,20 @@ async function respond(state,input,api,phone,classify) {
   let cmd=input.toLowerCase()
   const s=state?.version===2?structuredClone(state):{step:'menu',lang:state?.lang??1}
   const say=k=>labels[k][s.lang]
-  const start=()=>({state:{version:2,step:'language',lang:1},reply:welcome})
+  const enabledLanguages=async()=>{
+    const value=await api.get('/profile')
+    const configured=value.profile?.languages||langs
+    const result=langs.filter(code=>configured.includes(code))
+    return result.length?result:langs
+  }
+  const start=async()=>{
+    const available=await enabledLanguages()
+    const names={te:'తెలుగు',en:'English',hi:'हिंदी'}
+    const defaultLang=available.includes('en')?'en':available[0]
+    const options=available.map((code,i)=>'*'+(i+1)+'*  '+names[code]).join('\n')
+    return {state:{version:2,step:'language',lang:langs.indexOf(defaultLang)},
+      reply:['🪷 *ఓం నమో వేంకటేశాయ* 🙏','*Sri Venkateshwara Temple*','','మీ భాషను ఎంచుకోండి','Choose your language • अपनी भाषा चुनें','',options,'',`💬 Reply with *1* to *${available.length}*.`].join('\n')}
+  }
   if(greeting.test(cmd)||cmd==='language'||cmd==='l') return start()
   const named=s.step==='item'?s.options.findIndex(v=>[v.name?.toLowerCase(),v.code].includes(cmd)):
     s.step==='service'?s.services.findIndex(v=>[v.name.toLowerCase(),v.code].includes(cmd)):
@@ -43,11 +56,14 @@ async function respond(state,input,api,phone,classify) {
   if(s.step==='paused' && cmd!=='menu') return {}
   const index=named>=0?named:/^[1-9]\d?$/.test(cmd)?Number(cmd)-1:-1
   if(s.step==='language'){
-    const choice=langs.indexOf(cmd)
-    const selected=index>=0?index:choice>=0?choice:languages.map(v=>v.toLowerCase()).indexOf(cmd)
-    if(langs[selected]){s.lang=selected;cmd='menu'}
-    else if(!route && !inquiry && cmd!=='menu')
-      return {...start(),reply:join('⚠️ '+say('invalid'),welcome)}
+    const available=await enabledLanguages()
+    const aliases={telugu:'te',తెలుగు:'te',english:'en',हिंदी:'hi',hindi:'hi',te:'te',en:'en',hi:'hi'}
+    const selectedCode=/^[1-9]\d?$/.test(cmd)?available[Number(cmd)-1]:aliases[cmd]
+    if(selectedCode&&available.includes(selectedCode)){s.lang=langs.indexOf(selectedCode);cmd='menu'}
+    else if(!route && !inquiry && cmd!=='menu'){
+      const first=await start()
+      return {...first,reply:join('⚠️ '+say('invalid'),first.reply)}
+    }
   }
   if(inquiry && /[\u0c00-\u0c7f]/.test(cmd))s.lang=0
   if(inquiry && /[\u0900-\u097f]/.test(cmd))s.lang=2
@@ -63,8 +79,8 @@ async function respond(state,input,api,phone,classify) {
   }
   if(['m','menu','మెనూ','मेन्यू'].includes(cmd)) return menu()
   const render=frame=>({state:frame,reply:join(frame.prompt,nav)})
-  const invalid=(reason=say('invalid'))=>{
-    const last=s.prompt?render(s):s.step==='language'?start():menu()
+  const invalid=async(reason=say('invalid'))=>{
+    const last=s.prompt?render(s):s.step==='language'?await start():menu()
     return {...last,reply:join('⚠️ '+reason,last.reply)}
   }
   if(['back','b','వెనక్కి','पीछे'].includes(cmd)){

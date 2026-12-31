@@ -36,8 +36,8 @@ test('isolated WAHA gateway and booking API',async t=>{
   await db.connect()
   const app=await build()
   await app.listen(0,'127.0.0.1')
-  const slug=randomUUID(), emails=['bot','priest'].map(prefix=>prefix+slug+'@example.invalid')
-  const sent=[], keys=[], ids=[]
+  const slug=randomUUID(), emails=['bot','priest','admin'].map(prefix=>prefix+slug+'@example.invalid')
+  const sent=[], keys=[], ids=[], adminChats=[]
   const fake=http.createServer(async(req,res)=>{
     let raw=''
     for await(const part of req) raw+=part
@@ -68,6 +68,7 @@ test('isolated WAHA gateway and booking API',async t=>{
   env.BOT_EMAIL=emails[0]
   env.BOT_PASSWORD=await provision(db,emails[0],'STAFF',slug)
   await provision(db,emails[1],'POOJARI',slug)
+  await provision(db,emails[2],'TEMPLE_ADMIN',slug)
   await db.query(`INSERT INTO poojas(temple_id,code,active,details)
     SELECT id,'archana',true,$2 FROM temples WHERE slug=$1`,[slug,
     {en:{name:'Archana'},schedule:[{day:1,start:'07:00'}],durationMinutes:30,dailyLimit:2,pricePaise:5000,festivals:[]}])
@@ -111,6 +112,36 @@ test('isolated WAHA gateway and booking API',async t=>{
     const count=sent.length
     await send('1')
     assert.equal(sent.length,count)
+  })
+  await t.test('linked temple administrator guided profile setup',async()=>{
+    const adminChat='91888'+String(Date.now()).slice(-9)+'@c.us'
+    adminChats.push(adminChat)
+    await db.query(`INSERT INTO whatsapp_staff(temple_id,account_id,chat_id)
+      SELECT t.id,a.id,$3 FROM temples t JOIN accounts a ON a.email=$2 WHERE t.slug=$1`,[slug,emails[2],adminChat])
+    const admin=body=>send(body,{from:adminChat})
+    assert.doesNotMatch(await send('TEMPLE')||'',/Temple setup/)
+    assert.match(await admin('TEMPLE'),/Temple setup/)
+    assert.match(await admin('1'),/Temple name/)
+    assert.match(await admin('Example Updated'),/Saved/)
+    assert.match(await admin('2'),/Languages/)
+    assert.match(await admin('EN,TE'),/Saved/)
+    assert.match(await admin('3'),/Address/)
+    assert.match(await admin('West Street 22'),/Saved/)
+    assert.match(await admin('4'),/Timings/)
+    assert.match(await admin('MON 06:00-11:00,17:00-20:00; TUE CLOSED'),/Saved/)
+    assert.match(await admin('5'),/Holidays/)
+    assert.match(await admin('2030-01-14 Maintenance'),/Saved/)
+    assert.match(await admin('6'),/Contact phone/)
+    assert.match(await admin('+919123456789'),/Saved/)
+    const {rows}=await db.query('SELECT name,revision,profile FROM temples WHERE slug=$1',[slug])
+    assert.equal(rows[0].name,'Example Updated')
+    assert.equal(rows[0].revision,7)
+    assert.deepEqual(rows[0].profile.languages,['en','te'])
+    assert.equal(rows[0].profile.en.address,'West Street 22')
+    assert.deepEqual(rows[0].profile.hours,[
+      {day:1,open:'06:00',close:'11:00'},{day:1,open:'17:00',close:'20:00'}])
+    assert.deepEqual(rows[0].profile.holidays,[{date:'2030-01-14',en:'Maintenance'}])
+    assert.equal(rows[0].profile.phone,'+919123456789')
   })
   await t.test('office override, FAQ answers and menu recovery',async()=>{
     const control=body=>send(body,{to:from,fromMe:true,source:'app'},{event:'message.any'})
@@ -177,6 +208,6 @@ test('isolated WAHA gateway and booking API',async t=>{
     const {rows}=await db.query('SELECT status FROM bookings WHERE temple_id=(SELECT id FROM temples WHERE slug=$1) ORDER BY status',[slug])
     assert.deepEqual(rows.map(r=>r.status),['payment_pending','requested'])
     assert.ok(sent.every(s=>s.url==='/api/sendText'&&s.session===env.WAHA_SESSION&&s.key===env.WAHA_API_KEY&&
-      [from,'123456789@lid'].includes(s.chatId)))
+      [from,'123456789@lid',...adminChats].includes(s.chatId)))
   })
 })

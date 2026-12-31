@@ -39,6 +39,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Chat migration failed' }
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 009.sql
   if ($LASTEXITCODE -ne 0) { throw 'Staff link migration failed' }
+  psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 010.sql
+  if ($LASTEXITCODE -ne 0) { throw 'WhatsApp temple setup migration failed' }
 } finally { Remove-Item Env:PGPASSWORD }
 ```
 
@@ -73,8 +75,9 @@ node staff.cjs ADMIN_EMAIL link sri-venkateshwara
 The code expires after ten minutes. The administrator sends `LINK 12345678`
 from their own WhatsApp account to the temple number. The code is consumed once
 and the chat identity is stored without storing the code or password. Issue a new
-code if it expires. This bootstrap links the first administrator. Staff management
-commands and account invitations are a later phase.
+code if it expires. Once linked, send `TEMPLE` from that WhatsApp to manage the
+temple name, enabled languages, address, timings, holidays, and contact phone.
+Edits are checked against the linked administrator and saved with a revision check.
 
 POST /v1/auth/login accepts JSON with email and password. Send the returned token
 as an Authorization Bearer header. Tokens expire in eight hours. Use HTTPS before

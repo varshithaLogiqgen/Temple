@@ -2,6 +2,7 @@ const http = require('node:http')
 const {createHmac,timingSafeEqual} = require('node:crypto')
 const {Pool} = require('pg')
 const {dialog} = require('./dialog.cjs')
+const {adminDialog,adminMenu}=require('./admin.cjs')
 const {mode}=require('./mode.cjs')
 const {classify}=require('./intent.cjs')
 
@@ -66,7 +67,6 @@ function createBridge(env,testBackend) {
        typeof chat!=='string'||!/^\d{5,20}@(c\.us|lid)$/.test(chat)||p.replyTo||p.hasMedia||
        !Number.isFinite(p.timestamp)||Math.abs(Date.now()/1000-p.timestamp)>300) return
     const setting=testBackend?'menu':mode()
-    if(!control && !['menu','auto'].includes(setting)) return
     const key=hash(JSON.stringify([event.session,env.WAHA_TEMPLE,chat]))
     const id=hash(key+p.id)
     const client=await db.connect()
@@ -92,7 +92,7 @@ function createBridge(env,testBackend) {
           await client.query('COMMIT')
           await fetch(new URL('/api/sendText',target),{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
             headers:{'X-Api-Key':env.WAHA_API_KEY,'Content-Type':'application/json'},
-            body:JSON.stringify({session:event.session,chatId:chat,text:'✅ Temple administrator WhatsApp linked successfully.'})})
+            body:JSON.stringify({session:event.session,chatId:chat,text:'✅ Temple administrator WhatsApp linked successfully.\nSend *TEMPLE* to manage temple details.'})})
           return
         }
         await client.query('COMMIT')
@@ -102,16 +102,52 @@ function createBridge(env,testBackend) {
       const input=p.body.trim()
       const state=rows[0]?.state
       let result
-      if(control) result={state:input.toLowerCase()==='#manual'?{step:'operator'}:null}
-      else if(state?.step==='operator') result={}
-      else result=await dialog(state,input,api,chat.endsWith('@c.us')?'+'+chat.split('@')[0]:null,
-        setting==='auto'?classify:null)
+      let isAdminCommand=false
+      const adminStart=/^(temple|setup|admin)$/i.test(input)
+      if(!control&&(state?.admin===true||adminStart)) {
+        const linked=await client.query(`SELECT 1 FROM whatsapp_staff w
+          JOIN temples t ON t.id=w.temple_id AND t.published
+          JOIN memberships m ON m.temple_id=w.temple_id AND m.account_id=w.account_id
+            AND m.role='TEMPLE_ADMIN'
+          JOIN accounts a ON a.id=w.account_id AND a.enabled
+          WHERE w.chat_id=$1 AND t.slug=$2 LIMIT 1`,[chat,env.WAHA_TEMPLE])
+        if(linked.rowCount) {
+          isAdminCommand=true
+          const {rows:sites}=await client.query('SELECT name,revision,profile FROM temples WHERE slug=$1 AND published',[env.WAHA_TEMPLE])
+          const row=sites[0]
+          const profile={...(row.profile||{}),en:{...(row.profile?.en||{}),name:row.name},
+            hours:row.profile?.hours||[],holidays:row.profile?.holidays||[],languages:row.profile?.languages||['te','en','hi']}
+          result=adminDialog(state,input,profile)
+          if(result?.profile) {
+            const saved=await client.query(`SELECT public.whatsapp_update_profile($1,$2,$3,$4::jsonb) AS status`,
+              [chat,env.WAHA_TEMPLE,row.revision,JSON.stringify(result.profile)])
+            delete result.profile
+            if(saved.rows[0].status===409) {
+              const {rows:fresh}=await client.query('SELECT name,profile FROM temples WHERE slug=$1 AND published',[env.WAHA_TEMPLE])
+              const current={...(fresh[0].profile||{}),en:{...(fresh[0].profile?.en||{}),name:fresh[0].name},
+                hours:fresh[0].profile?.hours||[],holidays:fresh[0].profile?.holidays||[],languages:fresh[0].profile?.languages||['te','en','hi']}
+              result=adminMenu(current,state.lang,'⚠️ Temple details changed elsewhere. Please review and try again.')
+            } else if(saved.rows[0].status!==200) {
+              result={state:null,reply:'⚠️ Temple admin access is no longer active. Contact the temple owner.'}
+            }
+          }
+        } else if(state?.admin===true) {
+          result={state:null,reply:'⚠️ Temple admin access is no longer active. Contact the temple owner.'}
+        }
+      }
+      if(!result) {
+        if(control) result={state:input.toLowerCase()==='#manual'?{step:'operator'}:null}
+        else if(setting==='manual') result={}
+        else if(state?.step==='operator') result={}
+        else result=await dialog(state,input,api,chat.endsWith('@c.us')?'+'+chat.split('@')[0]:null,
+          setting==='auto'?classify:null)
+      }
       if (result.state===null) await client.query('DELETE FROM whatsapp_chats WHERE chat_key=$1',[key])
       else if(result.state) await client.query(`INSERT INTO whatsapp_chats VALUES($1,$2,now()+$3::interval)
         ON CONFLICT(chat_key) DO UPDATE SET state=excluded.state,expires_at=excluded.expires_at`,
         [key,result.state,control?'24 hours':'15 minutes'])
       await client.query('COMMIT')
-      if (!result.reply || (!testBackend && mode()==='manual')) return
+      if (!result.reply || (!testBackend && mode()==='manual' && !isAdminCommand)) return
       // Claim before sending. Never retry an ambiguous outbound request on this shared number.
       const sent=await fetch(new URL('/api/sendText',target),{
         method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
