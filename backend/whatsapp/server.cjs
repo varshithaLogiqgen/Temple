@@ -2,6 +2,8 @@ const http = require('node:http')
 const {createHmac,timingSafeEqual} = require('node:crypto')
 const {Pool} = require('pg')
 const {dialog} = require('./dialog.cjs')
+const {mode}=require('./mode.cjs')
+const {classify}=require('./intent.cjs')
 
 function backend(env,base,simulation) {
   const path='/v1/temples/'+env.WAHA_TEMPLE
@@ -56,26 +58,38 @@ function createBridge(env,testBackend) {
 
   async function processMessage(event) {
     const p=event?.payload
-    if(event?.event!=='message'||event.session!==env.WAHA_SESSION||p?.fromMe!==false||
+    const control=event?.event==='message.any' && p?.fromMe===true && p?.source!=='api' &&
+      typeof p.body==='string' && /^#(manual|auto)$/i.test(p.body.trim())
+    const chat=control?p.to:p?.from
+    if(!p||(!control&&(event.event!=='message'||p.fromMe!==false))||event.session!==env.WAHA_SESSION||
        typeof p.id!=='string'||!p.id||typeof p.body!=='string'||!p.body.trim()||p.body.length>500||
-       typeof p.from!=='string'||!/^\d{5,20}@(c\.us|lid)$/.test(p.from)||p.replyTo||p.hasMedia||
+       typeof chat!=='string'||!/^\d{5,20}@(c\.us|lid)$/.test(chat)||p.replyTo||p.hasMedia||
        !Number.isFinite(p.timestamp)||Math.abs(Date.now()/1000-p.timestamp)>300) return
-    const key=hash(JSON.stringify([event.session,env.WAHA_TEMPLE,p.from]))
+    const setting=testBackend?'menu':mode()
+    if(!control && !['menu','auto'].includes(setting)) return
+    const key=hash(JSON.stringify([event.session,env.WAHA_TEMPLE,chat]))
     const id=hash(key+p.id)
     const client=await db.connect()
     try {
       await client.query('BEGIN')
+      if(setting==='auto') await client.query("SET LOCAL lock_timeout='8s'")
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,3))',[key])
       const inserted=await client.query('INSERT INTO whatsapp_events(event_key) VALUES($1) ON CONFLICT DO NOTHING',[id])
       if (!inserted.rowCount) {await client.query('COMMIT');return}
       const {rows}=await client.query('SELECT state FROM whatsapp_chats WHERE chat_key=$1 AND expires_at>now()',[key])
       const input=p.body.trim()
-      const result=await dialog(rows[0]?.state,input,api,p.from.endsWith('@c.us')?'+'+p.from.split('@')[0]:null)
+      const state=rows[0]?.state
+      let result
+      if(control) result={state:input.toLowerCase()==='#manual'?{step:'operator'}:null}
+      else if(state?.step==='operator') result={}
+      else result=await dialog(state,input,api,chat.endsWith('@c.us')?'+'+chat.split('@')[0]:null,
+        setting==='auto'?classify:null)
       if (result.state===null) await client.query('DELETE FROM whatsapp_chats WHERE chat_key=$1',[key])
-      else if(result.state) await client.query(`INSERT INTO whatsapp_chats VALUES($1,$2,now()+interval '15 minutes')
-        ON CONFLICT(chat_key) DO UPDATE SET state=excluded.state,expires_at=excluded.expires_at`,[key,result.state])
+      else if(result.state) await client.query(`INSERT INTO whatsapp_chats VALUES($1,$2,now()+$3::interval)
+        ON CONFLICT(chat_key) DO UPDATE SET state=excluded.state,expires_at=excluded.expires_at`,
+        [key,result.state,control?'24 hours':'15 minutes'])
       await client.query('COMMIT')
-      if (!result.reply) return
+      if (!result.reply || (!testBackend && mode()==='manual')) return
       // Claim before sending. Never retry an ambiguous outbound request on this shared number.
       const sent=await fetch(new URL('/api/sendText',target),{
         method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),

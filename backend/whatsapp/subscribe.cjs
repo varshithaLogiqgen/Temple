@@ -4,6 +4,7 @@ function subscribe(env,receive,Socket=WebSocket) {
   url.protocol=url.protocol==='https:'?'wss:':'ws:'
   url.searchParams.set('session',env.WAHA_SESSION)
   url.searchParams.set('events','message')
+  url.searchParams.append('events','message.any')
   url.searchParams.set('x-api-key',env.WAHA_API_KEY)
   let stopped=false, socket, retry, delay=2000
   function open() {
@@ -14,7 +15,9 @@ function subscribe(env,receive,Socket=WebSocket) {
       if(stopped || typeof data!=='string' || data.length>262144) return
       try {
         const event=JSON.parse(data)
-        if(event?.session===env.WAHA_SESSION && event.event==='message')
+        if(event?.session===env.WAHA_SESSION && (event.event==='message' ||
+          (event.event==='message.any' && event.payload?.fromMe===true &&
+            /^#(manual|auto)$/i.test(event.payload.body?.trim?.()))))
           await receive(event)
       } catch { console.error('WAHA event processing failed') }
     }

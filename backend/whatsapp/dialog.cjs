@@ -1,5 +1,6 @@
 const {randomUUID}=require('node:crypto')
 const {welcome,labels}=require('./copy.cjs')
+const {answer,words,visit}=require('./answers.cjs')
 const langs=['te','en','hi']
 const money=paise=>'₹'+(paise/100).toLocaleString('en-IN',{maximumFractionDigits:2})
 const time=t=>String(+t.slice(0,2)%12||12).padStart(2,'0')+t.slice(2)+(+t.slice(0,2)<12?' AM':' PM')
@@ -24,7 +25,7 @@ function intent(cmd) {
 }
 const question=v=>/[?？]|^(who|what|why|when|where|how|which|can|could|will|do|does|is|are|please|i need|i want)\b|ఎలా|ఎప్పుడు|ఎక్కడ|ఏమి|ఎంత|क्या|कैसे|कब|कहाँ|कितना/.test(v)
 
-async function respond(state,input,api,phone) {
+async function respond(state,input,api,phone,classify) {
   input=input.trim().replace(/[౦-౯०-९]/g,c=>digits.indexOf(c)%10).replace(/[\uFE0F\u20E3]/g,'')
   let cmd=input.toLowerCase()
   const s=state?.version===2?structuredClone(state):{step:'menu',lang:state?.lang??1}
@@ -34,8 +35,9 @@ async function respond(state,input,api,phone) {
   const named=s.step==='item'?s.options.findIndex(v=>[v.name?.toLowerCase(),v.code].includes(cmd)):
     s.step==='service'?s.services.findIndex(v=>[v.name.toLowerCase(),v.code].includes(cmd)):
     ['area','payment'].includes(s.step)?s.options.findIndex(v=>v===cmd||pretty(v).toLowerCase()===cmd): -1
-  const route=named>=0?null:intent(cmd)
-  if(!state && !route && cmd!=='menu' && !question(cmd)) return {}
+  let route=named>=0?null:intent(cmd)
+  const inquiry=named<0 && (question(cmd)||words.test(cmd)||visit.test(cmd)||/\p{L}.*\s+.*\p{L}/u.test(cmd))
+  if(!state && !route && cmd!=='menu' && cmd!=='staff' && !inquiry) return {}
   if(['stop','exit','cancel','0'].includes(cmd)) return {state:null,reply:'🙏 '+say('bye')}
   if(cmd==='staff') return {state:{version:2,step:'paused',lang:s.lang},reply:'💬 '+say('paused')}
   if(s.step==='paused' && cmd!=='menu') return {}
@@ -44,9 +46,11 @@ async function respond(state,input,api,phone) {
     const choice=langs.indexOf(cmd)
     const selected=index>=0?index:choice>=0?choice:languages.map(v=>v.toLowerCase()).indexOf(cmd)
     if(langs[selected]){s.lang=selected;cmd='menu'}
-    else if(!route && !question(cmd) && cmd!=='menu')
+    else if(!route && !inquiry && cmd!=='menu')
       return {...start(),reply:join('⚠️ '+say('invalid'),welcome)}
   }
+  if(inquiry && /[\u0c00-\u0c7f]/.test(cmd))s.lang=0
+  if(inquiry && /[\u0900-\u097f]/.test(cmd))s.lang=2
   const lang=langs[s.lang]
   const today=localDay()
   const tomorrow=new Date(Date.parse(today)+86400000).toISOString().slice(0,10)
@@ -82,6 +86,11 @@ async function respond(state,input,api,phone) {
     return join('☎️ *'+say('contact')+'*',p.address&&'📍 '+p.address,p.phone&&'📞 '+p.phone,say('pause'))
   }
   const freeText=['name','address'].includes(s.step)
+  if(inquiry && (!freeText||question(cmd)) && !['menu','m'].includes(cmd) && !/^\d/.test(cmd)){
+    const response=await answer({cmd,api,lang,say,money,time,today,tomorrow,formatDay,office})
+    if(response) return s.prompt ? {state:s,reply:join(response,s.prompt,nav)} : menu(response)
+    if(!route && classify && !freeText && cmd.length>6) route=await classify(cmd)
+  }
   if(route==='4' && !freeText && s.step!=='menu' && s.step!=='language'){
     return {state:s,reply:join(await office(),s.prompt,nav)}
   }
@@ -243,8 +252,8 @@ async function respond(state,input,api,phone) {
     say(priests?'pickPriest':'pickPooja'),s.cursor?'*NEXT*  '+say('next'):''))
 }
 
-async function dialog(state,input,api,phone){
-  try {return await respond(state,input,api,phone)}
+async function dialog(state,input,api,phone,classify){
+  try {return await respond(state,input,api,phone,classify)}
   catch {
     const lang=state?.lang??1
     return {state,reply:join('🙏 '+labels.issue[lang],labels.retry[lang],labels.help[lang],'*M* '+labels.menu[lang]+' · *STAFF* '+labels.contact[lang])}

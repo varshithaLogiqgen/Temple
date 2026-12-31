@@ -8,6 +8,7 @@
     "build": "prisma generate && tsc",
     "start": "node --env-file=.env dist/main.js",
     "whatsapp": "node --env-file=.env whatsapp/server.cjs",
+    "replies": "node whatsapp/mode.cjs",
     "test": "node --env-file=.env --test --test-concurrency=2 test.cjs auth.test.cjs temples.test.cjs poojas.test.cjs poojaris.test.cjs bookings.test.cjs whatsapp.test.cjs"
   },
   "keywords": [],

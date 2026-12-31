@@ -298,6 +298,25 @@ existing webhooks. The connector only calls POST /api/sendText on WAHA.
 Hi, Hai, Hello, Namaste, Govinda or Temple starts a chat. On a shared number
 these greetings can come from either application's customers. Quoted replies,
 outgoing messages, groups and unrelated messages outside a chat are ignored.
+### Reply controls
+
+From backend run `npm run replies` to see the current setting. Changes take
+effect for new messages without a restart.
+
+- `npm run replies -- auto` uses catalogue lookups plus optional local Ollama
+  semantic matching for unclear questions (nomic-embed-text:v1.5 at 127.0.0.1:11434).
+  Only the topic is selected by the model. The API supplies prices and hours.
+  When the model is unavailable, the normal menu and office fallback still work.
+- `npm run replies -- menu` keeps rule-based answers and disables model calls.
+- `npm run replies -- manual` silences automated replies across the temple session.
+
+In a direct chat, staff can send **#manual** from the linked temple WhatsApp
+account to stop automatic replies for that chat for 24 hours. Send **#auto**
+to clear that pause early. These are visible messages in the conversation.
+The connector subscribes to message.any for these two outbound commands.
+Incoming customer messages cannot set or release an operator pause.
+Subscription changes require a listener restart, not a WAHA restart.
+
 Use M for the main menu, B for the previous step, L to change language or 0
 to exit. Choose a listing by name or number. Type HELP for the office details
 or STAFF to pause automatic replies and leave a message in WhatsApp. The pause

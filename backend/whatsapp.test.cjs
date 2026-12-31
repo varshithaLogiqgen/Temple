@@ -20,9 +20,10 @@ test('socket subscription only forwards incoming events for the selected session
   await emit('other','message')
   await emit('selected','message.any')
   await emit('selected','message')
+  await socket.onmessage({data:JSON.stringify({session:'selected',event:'message.any',payload:{fromMe:true,body:'#manual'}})})
   stop()
   await emit('selected','message')
-  assert.equal(received.length,1)
+  assert.equal(received.length,2)
 })
 
 async function serve(server) {
@@ -110,6 +111,25 @@ test('isolated WAHA gateway and booking API',async t=>{
     const count=sent.length
     await send('1')
     assert.equal(sent.length,count)
+  })
+  await t.test('office override, FAQ answers and menu recovery',async()=>{
+    const control=body=>send(body,{to:from,fromMe:true,source:'app'},{event:'message.any'})
+    await control('#manual')
+    const n=sent.length
+    await send('Hi')
+    await send('#auto')
+    await send('Menu')
+    assert.equal(sent.length,n)
+    await control('#auto')
+    assert.match(await send('How much is Archana?'),/₹50/)
+    assert.match(await send('అర్చన ధర ఎంత?'),/₹50/)
+    assert.match(await send('अर्चना का शुल्क कितना है?'),/₹50/)
+    await send('Hi')
+    await send('2')
+    assert.match(await send('Can a priest come home for Homam?'),/₹200/)
+    assert.match(await send('Is there parking at the temple?'),/STAFF/)
+    assert.match(await send('When can I visit on '+date+'?'),/06:00 AM/)
+    assert.match(await send('88'),/choice isn’t/)
   })
   await t.test('pooja hold, repeat confirmation and contact',async()=>{
     await send('Hi')
