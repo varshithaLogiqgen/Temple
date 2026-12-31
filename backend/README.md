@@ -37,6 +37,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Payment migration failed' }
   psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 008.sql
   if ($LASTEXITCODE -ne 0) { throw 'Chat migration failed' }
+  psql -X -w -h 127.0.0.1 -p 55438 -U temple_owner -d devadarshan -v ON_ERROR_STOP=1 -f 009.sql
+  if ($LASTEXITCODE -ne 0) { throw 'Staff link migration failed' }
 } finally { Remove-Item Env:PGPASSWORD }
 ```
 
@@ -59,6 +61,20 @@ Other temple roles are STAFF, ACCOUNTANT and POOJARI. SUPER_ADMIN omits the slug
 and grants access across published temples. Existing accounts cannot be overwritten.
 Super admins can assign temple administrators. Other roles and account disabling are maintained by the database owner.
 To revoke access permanently disable the account and delete its sessions together.
+
+## First temple-admin WhatsApp link
+
+After applying 009.sql, issue a single-use code from the backend folder:
+
+```powershell
+node staff.cjs ADMIN_EMAIL link sri-venkateshwara
+```
+
+The code expires after ten minutes. The administrator sends `LINK 12345678`
+from their own WhatsApp account to the temple number. The code is consumed once
+and the chat identity is stored without storing the code or password. Issue a new
+code if it expires. This bootstrap links the first administrator. Staff management
+commands and account invitations are a later phase.
 
 POST /v1/auth/login accepts JSON with email and password. Send the returned token
 as an Authorization Bearer header. Tokens expire in eight hours. Use HTTPS before

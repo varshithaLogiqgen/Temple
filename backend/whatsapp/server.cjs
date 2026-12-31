@@ -76,6 +76,28 @@ function createBridge(env,testBackend) {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,3))',[key])
       const inserted=await client.query('INSERT INTO whatsapp_events(event_key) VALUES($1) ON CONFLICT DO NOTHING',[id])
       if (!inserted.rowCount) {await client.query('COMMIT');return}
+      const link=/^LINK\s+(\d{8})$/i.exec(p.body.trim())
+      if(link && !control && p.fromMe===false) {
+        const digest=require('node:crypto').createHash('sha256').update(link[1]).digest('hex')
+        const {rows}=await client.query(`DELETE FROM staff_link_codes c
+          USING temples t,memberships m,accounts a
+          WHERE c.code_hash=$1 AND c.expires_at>now() AND t.id=c.temple_id
+            AND t.slug=$2 AND t.published AND m.temple_id=t.id AND m.account_id=c.account_id
+            AND m.role='TEMPLE_ADMIN' AND a.id=c.account_id AND a.enabled
+          RETURNING c.account_id,c.temple_id`,[digest,env.WAHA_TEMPLE])
+        if(rows.length) {
+          await client.query(`INSERT INTO whatsapp_staff(temple_id,account_id,chat_id)
+            VALUES($1,$2,$3) ON CONFLICT(temple_id,account_id)
+            DO UPDATE SET chat_id=excluded.chat_id,linked_at=now()`,[rows[0].temple_id,rows[0].account_id,chat])
+          await client.query('COMMIT')
+          await fetch(new URL('/api/sendText',target),{method:'POST',redirect:'error',signal:AbortSignal.timeout(5000),
+            headers:{'X-Api-Key':env.WAHA_API_KEY,'Content-Type':'application/json'},
+            body:JSON.stringify({session:event.session,chatId:chat,text:'✅ Temple administrator WhatsApp linked successfully.'})})
+          return
+        }
+        await client.query('COMMIT')
+        return
+      }
       const {rows}=await client.query('SELECT state FROM whatsapp_chats WHERE chat_key=$1 AND expires_at>now()',[key])
       const input=p.body.trim()
       const state=rows[0]?.state
